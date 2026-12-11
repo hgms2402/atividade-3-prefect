@@ -1,0 +1,86 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: calango-postgres
+    environment:
+      POSTGRES_USER: prefect
+      POSTGRES_PASSWORD: prefect_password
+      POSTGRES_DB: prefect
+      TZ: America/Sao_Paulo
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U prefect -d calango_agro"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - calango-net
+
+  prefect-server:
+    image: prefecthq/prefect:3.7.6-python3.11
+    container_name: calango-prefect-server
+    command: prefect server start --host 0.0.0.0 --port 4200
+    environment:
+      PREFECT_API_DATABASE_CONNECTION_URL: postgresql+asyncpg://prefect:prefect_password@postgres:5432/prefect
+      PREFECT_SERVER_API_HOST: 0.0.0.0
+      PREFECT_UI_API_URL: http://localhost:4200/api
+      TZ: America/Sao_Paulo
+    ports:
+      - "4200:4200"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4200/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks:
+      - calango-net
+
+  worker-1:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: calango-worker-1
+    command: prefect worker start --pool calango-pool --type process --name worker-1
+    environment:
+      PREFECT_API_URL: http://prefect-server:4200/api
+      AGRO_DATABASE_URL: postgresql://prefect:prefect_password@postgres:5432/calango_agro
+      CARTEIRA_PATH: /app/carteira.csv
+      TZ: America/Sao_Paulo
+    depends_on:
+      prefect-server:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - calango-net
+
+  worker-2:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: calango-worker-2
+    command: prefect worker start --pool calango-pool --type process --name worker-2
+    environment:
+      PREFECT_API_URL: http://prefect-server:4200/api
+      AGRO_DATABASE_URL: postgresql://prefect:prefect_password@postgres:5432/calango_agro
+      CARTEIRA_PATH: /app/carteira.csv
+      TZ: America/Sao_Paulo
+    depends_on:
+      prefect-server:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - calango-net
+
+volumes:
+  postgres_data:
+
+networks:
+  calango-net:
+    driver: bridge
